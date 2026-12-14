@@ -1,24 +1,26 @@
-FROM node:24-bookworm-slim AS frontend
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS frontend
 WORKDIR /web
 COPY web/package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-FROM golang:1.27-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go ./
 COPY --from=frontend /web/dist ./web/dist
-RUN CGO_ENABLED=0 go build -trimpath -o /agybridge .
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /agybridge .
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl libstdc++6 bubblewrap git \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --shell /bin/bash agy
-RUN curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/install.sh \
+RUN curl --retry 3 -fsSL https://antigravity.google/cli/install.sh -o /tmp/install.sh \
     && bash /tmp/install.sh \
     && install -m 0755 /root/.local/bin/agy /usr/local/bin/agy \
     && rm -f /tmp/install.sh /root/.local/bin/agy

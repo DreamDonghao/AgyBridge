@@ -7,3 +7,5 @@
 /agybridge.exe
 /web/node_modules/
 /web/dist/
+/config.json
+/history.db*

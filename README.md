@@ -1,5 +1,27 @@
 # AgyBridge
 
+[![Docker](https://github.com/DreamDonghao/AgyBridge/actions/workflows/docker.yml/badge.svg)](https://github.com/DreamDonghao/AgyBridge/actions/workflows/docker.yml)
+
+基于 Go 和 Vue 的非官方 Antigravity CLI 本地管理面板，提供非流式 OpenAI Chat Completions 兼容接口。
+使用者需自行登录 AGY，遵守账号适用的使用条款和额度限制。镜像不包含登录数据或 API 密钥。
+
+## 直接运行 Docker 镜像
+
+支持 Linux AMD64 和 ARM64。仅绑定本机，默认将登录数据和配置保存在命名卷中。
+
+```sh
+docker pull ghcr.io/dreamdonghao/agybridge:latest
+docker run -d --name agybridge --init --restart unless-stopped \
+  -p 127.0.0.1:7779:7779 -v agybridge_agy-home:/home/agy \
+  ghcr.io/dreamdonghao/agybridge:latest
+docker logs agybridge
+```
+
+打开 [管理控制台](http://127.0.0.1:7779/)，按照下方步骤初始化。已有 Compose 部署请继续使用原来的卷，不要同时运行两个实例。
+
+GitHub Actions 在主分支推送时发布 `latest` 和 `sha-<完整提交哈希>`，推送 `v*` 标签时另发布同名版本。
+PR 仅构建验证，不发布。构建会拉取官方 AGY CLI，并检查管理页和未授权访问，不需要 Google 凭据。
+
 ## Docker Compose
 
 在项目目录中启动服务：
@@ -46,6 +68,22 @@ go run .
 
 系统设置即时生效：默认模型和思考强度仅补充省略的参数；单层别名映射到实际 AGY 模型，
 客户端响应保留请求的模型名。并发默认 4（1–64），超限返回 429；超时默认 300 秒（5–3600）。
+
+## AGY 网络代理
+
+在「系统设置 → AGY 网络代理」选择连接方式。保存后对新启动的 AGY 登录、模型查询、额度和聊天进程生效，
+并清除模型列表缓存。进行中的授权或聊天继续使用原配置。不会修改浏览器、系统或单独运行的 CLI。
+
+- 继承服务环境变量（默认）：沿用 AgyBridge 进程的代理环境变量，不主动读取 macOS 系统设置。
+- 直连：清除子进程常用的代理环境变量，不影响 VPN、透明代理或 CLI 自身的网络设置。
+- 自定义：例如 `http://127.0.0.1:10808` 或 `socks5://127.0.0.1:10808`，也支持 HTTPS 代理。
+  需指定端口，不接受账号、密码、路径或查询参数。设置大小写 HTTP_PROXY、HTTPS_PROXY、ALL_PROXY，
+  NO_PROXY 放行本机回环地址。仅使用信任的代理。
+
+Docker Desktop 连接宿主机代理可填 `http://host.docker.internal:10808`；容器内 127.0.0.1 指容器自身。
+Linux Docker Engine 可配置 `extra_hosts: ["host.docker.internal:host-gateway"]`，并确保代理允许容器网络访问。
+「测试连接」使用未保存的选项直接运行 `agy models`，不使用服务缓存、不发送聊天。需先登录；
+未登录时可先保存，再去「账号管理」发起授权。测试成功表示模型列表可用，不代表所有流量都经过代理。
 
 ## 非流式接口
 
