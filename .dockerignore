@@ -3,3 +3,7 @@
 *_test.go
 !go.mod
 !go.sum
+!web/
+!web/*
+web/dist/
+web/node_modules/

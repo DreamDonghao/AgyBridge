@@ -2,38 +2,59 @@
 
 ## Docker Compose
 
-在项目目录中启动服务，首次使用时在容器中登录：
+在项目目录中启动服务：
 
 ```sh
 docker compose up -d --build
-docker compose exec agybridge agy login --no-browser
-docker compose exec agybridge agy login --status
-docker compose exec agybridge agy models
+docker compose logs agybridge
 ```
 
-在浏览器中打开终端给出的授权链接，只把授权码粘贴回该终端。
+1. 打开 [管理控制台](http://127.0.0.1:7779/)。首次输入最新启动日志中的一次性初始化码，并设置至少 10 位管理员密码。首次设置完成后初始化码失效。管理会话有效期 12 小时，重新登录或重启会使旧会话失效。
+2. 在「账号管理」点击登录 Google，在 Google 页面授权并将授权码粘回控制台（5 分钟内）。凭据由官方 CLI 管理。若 CLI 无法交互，可在终端运行 `docker compose exec agybridge agy login --no-browser`，完成后刷新控制台。
+3. 从「API 密钥」复制 Base URL 和密钥，在「模型与额度」复制模型名。可在「接口测试」发送真实消息，消耗账号额度。
+
+**升级注意：** `/v1` 现在默认强制使用 `Authorization: Bearer <密钥>`。没有配置密钥的旧客户端需更新。
+首次运行自动生成持久密钥，重置立即失效旧密钥。非空 `AGYBRIDGE_API_KEY` 优先于自动密钥；
+使用环境变量时请修改环境并重新创建容器，面板不能重置该密钥。管理员密码和 API 密钥互不通用。
+
 容器使用非 root 用户，命名卷 `agy-home` 挂载到 `/home/agy`，可能包含登录信息和聊天记录，请勿共享。
 普通 `docker compose down` 保留卷，添加 `-v` 会删除卷。退出登录用 `docker compose exec agybridge agy logout`。
 
-客户端使用 `http://127.0.0.1:7779/v1`，模型名取自上述列表，关闭流式输出。
+客户端使用 `http://127.0.0.1:7779/v1`，关闭流式输出。
 可在项目的 `.env` 中设置 `AGYBRIDGE_PORT=18080` 修改宿主机端口。
-默认不开启鉴权，仅限可信本机使用。要启用鉴权，在项目的 `.env` 中设置非空的
-`AGYBRIDGE_API_KEY`，再执行 `docker compose up -d`。本地直接运行则设置同名环境变量。
-启用后所有接口都需要 `Authorization: Bearer <密钥>`。这是桥接服务的密钥，不是 Google 凭据。
-不建议公开端口；带有非空 Origin 的浏览器请求仍会被拒绝。
+仅供可信本机使用；远程建议用 SSH 端口转发。管理 API 仅接受同源浏览器访问，`/v1` 拒绝非空 Origin。
 
 查看日志：`docker compose logs -f agybridge`。
 升级 [AGY CLI](https://antigravity.google/docs/getting-started/) 时执行
 `docker compose build --pull --no-cache && docker compose up -d`，然后重新检查登录状态。
+
+## 本地构建与管理
+
+需要 Go 1.26+、Node.js 24 和 PATH 中的官方 agy。先构建前端，再编译 Go：
+
+```sh
+npm ci --prefix web
+npm run build --prefix web
+go run .
+```
+
+前端资源编译进 Go 可执行文件，运行时不需要 Node.js。默认监听 `127.0.0.1:7779`，可设置 `AGYBRIDGE_ADDR`。
+数据默认保存在系统用户配置目录下的 `agybridge`，可用 `AGYBRIDGE_DATA` 覆盖。Docker 中为 `/home/agy/.config/agybridge`。
+`config.json` 含管理员密码哈希和可复制的 API 密钥，须保护好目录和备份。
+`history.db` 存储经鉴权的聊天请求与面板测试的时间、模型、耗时、状态、Token 数和简短错误，不存对话内容。
+概览按服务端时区汇总最近七天，日志页面显示最近 200 条，数据库未自动清理。AGY 自身历史由 CLI 管理。
+
+系统设置即时生效：默认模型和思考强度仅补充省略的参数；单层别名映射到实际 AGY 模型，
+客户端响应保留请求的模型名。并发默认 4（1–64），超限返回 429；超时默认 300 秒（5–3600）。
 
 ## 非流式接口
 
 - `GET /v1/models` 调用 `agy models`，成功结果缓存 5 分钟。模型创建时间未知，`created` 填 0。
 - `POST /v1/chat/completions` 支持 system、developer、user、assistant 和 tool。content 可以是字符串或非空的
   `[{"type":"text","text":"你好"}]`。不接收图片、音频或文件。角色通过单条提示词模拟。
-- 请求上限 4 MiB，聊天超时 5 分钟。错误返回 `error.message/type/param/code`。不支持流式响应。
+- 请求上限 4 MiB。错误返回 `error.message/type/param/code`。不支持流式响应。
 
-以下示例假定终端已设置 `AGYBRIDGE_API_KEY`（未启用鉴权可省略 Authorization），
+以下示例假定终端已设置 `AGYBRIDGE_API_KEY`，
 并将 `MODEL` 设置为模型列表返回的 ID：
 
 ```sh

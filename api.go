@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"os/exec"
+	"sort"
 	"strings"
 	"time"
 )
@@ -20,13 +21,16 @@ func fail(writer http.ResponseWriter, status int, message string) {
 }
 
 func writeError(writer http.ResponseWriter, status int, message string, param any) {
+	if entry, ok := writer.(*record); ok {
+		entry.Error = message
+	}
 	kind := "invalid_request_error"
 	if status >= 500 {
 		kind = "server_error"
 	}
 	code := map[int]string{
 		400: "invalid_request", 401: "invalid_api_key", 403: "forbidden",
-		404: "not_found", 405: "method_not_allowed", 413: "request_too_large",
+		404: "not_found", 405: "method_not_allowed", 413: "request_too_large", 409: "conflict", 429: "rate_limit_exceeded",
 		415: "unsupported_media_type", 500: "internal_error", 502: "upstream_error", 504: "timeout",
 	}[status]
 	writer.WriteHeader(status)
@@ -35,9 +39,9 @@ func writeError(writer http.ResponseWriter, status int, message string, param an
 	}})
 }
 
-func api(key string) http.Handler {
-	models := modelHandler()
+func (app *bridge) api() http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		_, key, models := app.current()
 		writer.Header().Set("Content-Type", "application/json")
 		if request.Header.Get("Origin") != "" {
 			fail(writer, 403, "Browser origins are not allowed")
@@ -55,7 +59,7 @@ func api(key string) http.Handler {
 		var serve http.HandlerFunc
 		switch request.URL.Path {
 		case "/v1/chat/completions":
-			method, serve = "POST", chat
+			method, serve = "POST", app.serveChat
 		case "/v1/models":
 			method, serve = "GET", models
 		default:
@@ -98,7 +102,7 @@ func listModels(ctx context.Context) ([]model, error) {
 	return models, nil
 }
 
-func modelHandler() http.HandlerFunc {
+func (app *bridge) modelHandler() http.HandlerFunc {
 	lock := make(chan struct{}, 1)
 	var cached []model
 	var expires time.Time
@@ -125,6 +129,24 @@ func modelHandler() http.HandlerFunc {
 		} else if err != nil {
 			fail(writer, 502, "Cannot list models; check agy login and agy models")
 		} else {
+			cfg, _, _ := app.current()
+			if len(cfg.Aliases) > 0 {
+				index := make(map[string]bool)
+				for _, item := range data {
+					index[item.ID] = true
+				}
+				var aliases []string
+				for alias := range cfg.Aliases {
+					if !index[alias] {
+						aliases = append(aliases, alias)
+					}
+				}
+				sort.Strings(aliases)
+				data = append([]model(nil), data...)
+				for _, alias := range aliases {
+					data = append(data, model{ID: alias, Object: "model", OwnedBy: "agybridge"})
+				}
+			}
 			json.NewEncoder(writer).Encode(map[string]any{"object": "list", "data": data})
 		}
 	}

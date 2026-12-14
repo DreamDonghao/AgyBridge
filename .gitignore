@@ -5,3 +5,5 @@
 !.env.example
 /agybridge
 /agybridge.exe
+/web/node_modules/
+/web/dist/

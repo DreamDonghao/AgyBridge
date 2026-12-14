@@ -105,7 +105,7 @@ func ask(ctx context.Context, model, effort string, body []byte, prompt string, 
 	return answer, nil
 }
 
-func chat(writer http.ResponseWriter, request *http.Request) {
+func (app *bridge) chat(writer *record, request *http.Request) {
 	mediaType, _, _ := mime.ParseMediaType(request.Header.Get("Content-Type"))
 	if mediaType != "application/json" {
 		fail(writer, 415, "Expected application/json")
@@ -131,7 +131,10 @@ func chat(writer http.ResponseWriter, request *http.Request) {
 		Parallel   *bool            `json:"parallel_tool_calls"`
 		Format     *responseFormat  `json:"response_format"`
 	}
-	if json.Unmarshal(body, &params) != nil || strings.TrimSpace(params.Model) == "" || len(params.Messages) == 0 {
+	cfg, _, _ := app.current()
+	params.Model = cfg.Model
+	params.Effort = cfg.Effort
+	if json.Unmarshal(body, &params) != nil || !modelID.MatchString(params.Model) || len(params.Messages) == 0 {
 		fail(writer, 400, "Expected valid JSON with model and nonempty messages")
 		return
 	}
@@ -149,7 +152,22 @@ func chat(writer http.ResponseWriter, request *http.Request) {
 		invalid(writer, "reasoning_effort", "reasoning_effort must be none, low, medium, high, xhigh or max")
 		return
 	}
-	ctx, cancel := context.WithTimeout(request.Context(), 5*time.Minute)
+	model := params.Model
+	if target := cfg.Aliases[model]; target != "" {
+		model = target
+	}
+	writer.Model = model
+	app.mu.Lock()
+	if app.active >= app.cfg.Settings.Concurrency {
+		app.mu.Unlock()
+		writer.Header().Set("Retry-After", "2")
+		fail(writer, 429, "Concurrent request limit reached")
+		return
+	}
+	app.active++
+	app.mu.Unlock()
+	defer func() { app.mu.Lock(); app.active--; app.mu.Unlock() }()
+	ctx, cancel := context.WithTimeout(request.Context(), time.Duration(cfg.Timeout)*time.Second)
 	defer cancel()
 	policy, err := prepareTools(params.Tools, params.ToolChoice)
 	if err != nil {
@@ -173,7 +191,7 @@ func chat(writer http.ResponseWriter, request *http.Request) {
 	}
 	callID := hex.EncodeToString(id[:])
 	answer, message, finishReason, err := policy.complete(ctx, "call_"+callID, func(prompt string) (*result, error) {
-		return ask(ctx, params.Model, params.Effort, body, prompt, schema)
+		return ask(ctx, model, params.Effort, body, prompt, schema)
 	})
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		fail(writer, 504, "AGY timed out")
@@ -191,6 +209,7 @@ func chat(writer http.ResponseWriter, request *http.Request) {
 		}},
 	}
 	if usage := answer.Usage; usage != nil {
+		writer.Tokens = usage.Total
 		completion["usage"] = map[string]int{"prompt_tokens": usage.Input, "completion_tokens": usage.Output, "total_tokens": usage.Total}
 	}
 	json.NewEncoder(writer).Encode(completion)
@@ -203,7 +222,11 @@ func main() {
 	if addr == "" {
 		addr = "127.0.0.1:7779"
 	}
-	server := http.Server{Addr: addr, Handler: api(key), ReadTimeout: 30 * time.Second}
+	app, err := newBridge(key)
+	if err != nil {
+		log.Fatal(err)
+	}
+	server := http.Server{Addr: addr, Handler: app.handler(), ReadTimeout: 30 * time.Second}
 	log.Printf("AgyBridge listening on http://%s/v1", server.Addr)
 	log.Fatal(server.ListenAndServe())
 }

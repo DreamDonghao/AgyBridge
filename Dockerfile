@@ -1,8 +1,16 @@
+FROM node:24-bookworm-slim AS frontend
+WORKDIR /web
+COPY web/package*.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
 FROM golang:1.27-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go ./
+COPY --from=frontend /web/dist ./web/dist
 RUN CGO_ENABLED=0 go build -trimpath -o /agybridge .
 
 FROM debian:bookworm-slim
