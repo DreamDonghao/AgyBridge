@@ -22,3 +22,11 @@ docker compose exec agybridge agy models
 查看日志：`docker compose logs -f agybridge`。
 升级 [AGY CLI](https://antigravity.google/docs/getting-started/) 时执行
 `docker compose build --pull --no-cache && docker compose up -d`，然后重新检查登录状态。
+
+## 工具调用
+
+支持 `tools` 中的函数及 `tool_choice` 的 `auto`、`none`、`required` 和指定函数形式：
+`{"type":"function","function":{"name":"get_weather"}}`。工具由客户端执行，服务只返回调用请求。
+
+函数参数按各自的 JSON Schema 校验，允许文档内引用，不加载外部文件或网址。省略 `parameters` 表示无参数。
+无效工具定义或选择返回 400。模型输出格式、函数选择或参数不合规时，服务在原超时内额外请求一次 AGY，可能消耗额外额度；仍不合规返回 502。
