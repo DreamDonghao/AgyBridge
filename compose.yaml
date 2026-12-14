@@ -1,0 +1,12 @@
+services:
+  agybridge:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${AGYBRIDGE_PORT:-7779}:7779"
+    volumes:
+      - agy-home:/home/agy
+
+volumes:
+  agy-home:
