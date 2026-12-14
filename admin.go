@@ -31,6 +31,7 @@ type settings struct {
 	Timeout     int
 	Concurrency int
 	Aliases     map[string]string
+	Proxy       proxyConfig
 }
 
 var modelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_:./-]{0,159}$`)
@@ -116,6 +117,9 @@ func newBridge(key string) (*bridge, error) {
 }
 
 func (cfg settings) valid() bool {
+	if !cfg.Proxy.valid() {
+		return false
+	}
 	switch cfg.Effort {
 	case "", "none", "low", "medium", "high", "xhigh", "max":
 	default:
@@ -252,7 +256,7 @@ func (app *bridge) admin(writer http.ResponseWriter, req *http.Request) {
 		if path == "settings" {
 			var cfg settings
 			if json.NewDecoder(req.Body).Decode(&cfg) != nil || !cfg.valid() {
-				fail(writer, 400, "配置无效，请检查模型名称、别名循环、超时与并发")
+				fail(writer, 400, "配置无效，请检查代理地址、模型名称、别名、超时与并发")
 				return
 			}
 			next.Settings = cfg
@@ -263,9 +267,13 @@ func (app *bridge) admin(writer http.ResponseWriter, req *http.Request) {
 			}
 			next.Key = "sk-" + secret()
 		}
+		proxyChanged := next.Settings.Proxy != app.cfg.Settings.Proxy
 		if app.save(next) != nil {
 			fail(writer, 500, "配置写入失败")
 			return
+		}
+		if proxyChanged {
+			app.models = app.modelHandler()
 		}
 		send(true)
 		return
@@ -279,6 +287,8 @@ func (app *bridge) admin(writer http.ResponseWriter, req *http.Request) {
 		app.history(writer)
 	case "POST test":
 		app.serveChat(writer, req)
+	case "POST proxy/test":
+		testProxy(writer, req)
 	case "GET models", "POST models":
 		if req.Method == "POST" {
 			models = app.refreshModels()

@@ -67,7 +67,8 @@ func (app *bridge) startLogin() error {
 		return errors.New("已有授权任务，请先取消")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	cmd := exec.CommandContext(ctx, "agy", "login", "--no-browser")
+	cfg, _, _ := app.current()
+	cmd := cfg.Proxy.command(ctx, "login", "--no-browser")
 	cmd.WaitDelay = 2 * time.Second
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -121,14 +122,15 @@ func (auth *account) submit(code string) bool {
 }
 
 func (app *bridge) accountAction(writer http.ResponseWriter, req *http.Request, route string) {
+	cfg, _, _ := app.current()
 	auth := &app.account
 	ctx, cancel := context.WithTimeout(req.Context(), 30*time.Second)
 	defer cancel()
 	send := func(value any) { json.NewEncoder(writer).Encode(value) }
 	switch route {
 	case "GET agy/status":
-		version, _ := exec.CommandContext(ctx, "agy", "--version").Output()
-		err := exec.CommandContext(ctx, "agy", "login", "--status").Run()
+		version, _ := cfg.Proxy.command(ctx, "--version").Output()
+		err := cfg.Proxy.command(ctx, "login", "--status").Run()
 		var exit *exec.ExitError
 		if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
 			fail(writer, 502, "无法检查 AGY 登录状态")
@@ -161,14 +163,14 @@ func (app *bridge) accountAction(writer http.ResponseWriter, req *http.Request, 
 		send(true)
 	case "POST agy/logout":
 		auth.cancelLogin()
-		if exec.CommandContext(ctx, "agy", "logout").Run() != nil {
+		if cfg.Proxy.command(ctx, "logout").Run() != nil {
 			fail(writer, 502, "AGY 退出失败")
 			return
 		}
 		app.refreshModels()
 		send(true)
 	case "GET agy/usage":
-		output, err := exec.CommandContext(ctx, "agy", "usage", "--json").Output()
+		output, err := cfg.Proxy.command(ctx, "usage", "--json").Output()
 		var result struct{ Status, Response string }
 		if err != nil || json.Unmarshal(output, &result) != nil || result.Status != "SUCCESS" {
 			fail(writer, 502, "无法获取额度，请检查登录状态")

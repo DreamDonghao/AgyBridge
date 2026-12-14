@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -82,8 +81,8 @@ type model struct {
 	OwnedBy string `json:"owned_by"`
 }
 
-func listModels(ctx context.Context) ([]model, error) {
-	output, err := exec.CommandContext(ctx, "agy", "models").Output()
+func (proxy proxyConfig) listModels(ctx context.Context) ([]model, error) {
+	output, err := proxy.command(ctx, "models").Output()
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +116,8 @@ func (app *bridge) modelHandler() http.HandlerFunc {
 		}
 		var err error
 		if time.Now().After(expires) {
-			cached, err = listModels(ctx)
+			cfg, _, _ := app.current()
+			cached, err = cfg.Proxy.listModels(ctx)
 			if err == nil {
 				expires = time.Now().Add(5 * time.Minute)
 			}

@@ -13,7 +13,6 @@ import (
 	"mime"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -38,7 +37,7 @@ type result struct {
 	} `json:"usage"`
 }
 
-func ask(ctx context.Context, model, effort string, body []byte, prompt string, schema json.RawMessage) (*result, error) {
+func (proxy proxyConfig) ask(ctx context.Context, model, effort string, body []byte, prompt string, schema json.RawMessage) (*result, error) {
 	dir, err := os.MkdirTemp("", "agybridge-")
 	if err != nil {
 		return nil, err
@@ -51,7 +50,7 @@ func ask(ctx context.Context, model, effort string, body []byte, prompt string, 
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, "agy", "--input-format", "stream-json", "--output-format", "stream-json",
+	cmd := proxy.command(ctx, "--input-format", "stream-json", "--output-format", "stream-json",
 		"--disable-slash-commands", "--sandbox", "--model="+model)
 	if effort != "" {
 		cmd.Args = append(cmd.Args, "--effort="+effort)
@@ -191,7 +190,7 @@ func (app *bridge) chat(writer *record, request *http.Request) {
 	}
 	callID := hex.EncodeToString(id[:])
 	answer, message, finishReason, err := policy.complete(ctx, "call_"+callID, func(prompt string) (*result, error) {
-		return ask(ctx, model, params.Effort, body, prompt, schema)
+		return cfg.Proxy.ask(ctx, model, params.Effort, body, prompt, schema)
 	})
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		fail(writer, 504, "AGY timed out")

@@ -24,6 +24,7 @@ import {
 } from 'lucide-vue-next'
 
 type Config = {
+  Proxy: { Mode: '' | 'direct' | 'custom'; URL: string }
   Model: string
   Effort: string
   Timeout: number
@@ -113,7 +114,7 @@ function copy(value: string) {
     .catch(() => window.prompt('复制以下内容', value))
 }
 function edit(settings: Config) {
-  cfg.value = { ...settings }
+  cfg.value = { ...settings, Proxy: { ...settings.Proxy } }
   aliases.value = Object.entries(settings.Aliases || {})
 }
 async function update() {
@@ -218,14 +219,27 @@ function disconnect() {
     await status()
   })
 }
+function testProxy() {
+  task('proxy', async () => {
+    const result = await api('proxy/test', cfg.value!.Proxy)
+    success('AGY 可用 · ' + result.count + ' 个模型 · ' + result.ms + ' ms')
+  })
+}
 function save() {
   task('save', async () => {
     if (new Set(aliases.value.map((row) => row[0])).size !== aliases.value.length)
       throw new Error('别名不能重复')
+    const changed = JSON.stringify(cfg.value?.Proxy) !== JSON.stringify(state.value?.settings.Proxy)
     await api('settings', { ...cfg.value, Aliases: Object.fromEntries(aliases.value) })
     await update()
     edit(state.value!.settings)
     success('设置已生效')
+    if (changed) {
+      models.value = []
+      quota.value = []
+      refreshed.value = ''
+      void status()
+    }
   })
 }
 function test() {
@@ -520,6 +534,30 @@ onUnmounted(() => {
           <p class="empty" v-if="!(page === 0 ? logs : filtered).length"><Activity />暂无匹配的请求</p>
         </article>
         <form class="grid gap-5" v-if="page === 6 && cfg" @submit.prevent="save">
+          <article>
+            <div class="row">
+              <h2>AGY 网络代理</h2>
+              <button type="button" :disabled="busy.has('proxy')" @click="testProxy">
+                <RefreshCw :class="{ spin: busy.has('proxy') }" />{{ busy.has('proxy') ? '测试中…' : '测试连接' }}
+              </button>
+            </div>
+            <p>测试会用当前选项查询 AGY 模型列表，需要已登录。保存后对新请求生效。</p>
+            <label>连接方式
+              <select v-model="cfg.Proxy.Mode" :disabled="busy.has('proxy')" @change="cfg.Proxy.URL = ''">
+                <option value="">继承服务环境变量</option>
+                <option value="direct">直连（清除代理环境变量）</option>
+                <option value="custom">自定义代理</option>
+              </select>
+            </label>
+            <template v-if="cfg.Proxy.Mode === 'custom'">
+              <label>代理地址
+                <input required type="url" autocomplete="off" v-model.trim="cfg.Proxy.URL"
+                  :disabled="busy.has('proxy')" placeholder="http://127.0.0.1:10808" />
+              </label>
+              <p>支持 HTTP、HTTPS、SOCKS5，须指定端口，不含账号密码。Docker Desktop 访问宿主机请用 host.docker.internal。</p>
+            </template>
+            <p v-else-if="!cfg.Proxy.Mode">使用启动 AgyBridge 时的代理环境变量，不读取 macOS 系统代理。</p>
+          </article>
           <article>
             <h2>请求默认值</h2>
             <p>仅在请求未传对应参数时使用。服务启动于 {{ date(state!.started) }}。</p>
