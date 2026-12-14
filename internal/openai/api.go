@@ -1,21 +1,22 @@
-package main
+package openai
 
 import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
+
+	"agybridge/internal/agy"
 )
 
 func invalid(writer http.ResponseWriter, param, message string) {
 	writeError(writer, 400, message, param)
 }
 
-func fail(writer http.ResponseWriter, status int, message string) {
+func Fail(writer http.ResponseWriter, status int, message string) {
 	writeError(writer, status, message, nil)
 }
 
@@ -38,19 +39,19 @@ func writeError(writer http.ResponseWriter, status int, message string, param an
 	}})
 }
 
-func (app *bridge) api() http.Handler {
+func (app *Service) Handler() http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		_, key, models := app.current()
+		key := app.Key()
 		writer.Header().Set("Content-Type", "application/json")
 		if request.Header.Get("Origin") != "" {
-			fail(writer, 403, "Browser origins are not allowed")
+			Fail(writer, 403, "Browser origins are not allowed")
 			return
 		}
 		if key != "" {
 			scheme, token, _ := strings.Cut(request.Header.Get("Authorization"), " ")
 			if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare([]byte(token), []byte(key)) != 1 {
 				writer.Header().Set("WWW-Authenticate", "Bearer")
-				fail(writer, 401, "Missing or invalid API key")
+				Fail(writer, 401, "Missing or invalid API key")
 				return
 			}
 		}
@@ -58,52 +59,25 @@ func (app *bridge) api() http.Handler {
 		var serve http.HandlerFunc
 		switch request.URL.Path {
 		case "/v1/chat/completions":
-			method, serve = "POST", app.serveChat
+			method, serve = "POST", app.ServeChat
 		case "/v1/models":
-			method, serve = "GET", models
+			method, serve = "GET", app.Models(false)
 		default:
-			fail(writer, 404, "Unknown endpoint")
+			Fail(writer, 404, "Unknown endpoint")
 			return
 		}
 		if request.Method != method {
 			writer.Header().Set("Allow", method)
-			fail(writer, 405, "Method not allowed")
+			Fail(writer, 405, "Method not allowed")
 			return
 		}
 		serve(writer, request)
 	})
 }
 
-type model struct {
-	ID      string `json:"id"`
-	Object  string `json:"object"`
-	Created int64  `json:"created"`
-	OwnedBy string `json:"owned_by"`
-}
-
-func (proxy proxyConfig) listModels(ctx context.Context) ([]model, error) {
-	output, err := proxy.command(ctx, "models").Output()
-	if err != nil {
-		return nil, err
-	}
-	var models []model
-	seen := make(map[string]bool)
-	for _, line := range strings.Split(string(output), "\n") {
-		id, _, ok := strings.Cut(strings.TrimSpace(line), "\t")
-		if ok && id != "" && !seen[id] && !strings.Contains(id, " ") {
-			models = append(models, model{ID: id, Object: "model", OwnedBy: "agy"})
-			seen[id] = true
-		}
-	}
-	if len(models) == 0 {
-		return nil, errors.New("no models returned")
-	}
-	return models, nil
-}
-
-func (app *bridge) modelHandler() http.HandlerFunc {
+func (app *Service) modelHandler() http.HandlerFunc {
 	lock := make(chan struct{}, 1)
-	var cached []model
+	var cached []agy.Model
 	var expires time.Time
 	return func(writer http.ResponseWriter, request *http.Request) {
 		ctx, cancel := context.WithTimeout(request.Context(), 30*time.Second)
@@ -111,13 +85,13 @@ func (app *bridge) modelHandler() http.HandlerFunc {
 		select {
 		case lock <- struct{}{}:
 		case <-ctx.Done():
-			fail(writer, 504, "Timed out waiting for models")
+			Fail(writer, 504, "Timed out waiting for models")
 			return
 		}
 		var err error
 		if time.Now().After(expires) {
-			cfg, _, _ := app.current()
-			cached, err = cfg.Proxy.listModels(ctx)
+			cfg := app.store.Current().Settings
+			cached, err = cfg.Proxy.ListModels(ctx)
 			if err == nil {
 				expires = time.Now().Add(5 * time.Minute)
 			}
@@ -125,11 +99,11 @@ func (app *bridge) modelHandler() http.HandlerFunc {
 		data := cached
 		<-lock
 		if ctx.Err() != nil {
-			fail(writer, 504, "AGY models timed out")
+			Fail(writer, 504, "AGY models timed out")
 		} else if err != nil {
-			fail(writer, 502, "Cannot list models; check agy login and agy models")
+			Fail(writer, 502, "Cannot list models; check agy login and agy models")
 		} else {
-			cfg, _, _ := app.current()
+			cfg := app.store.Current().Settings
 			if len(cfg.Aliases) > 0 {
 				index := make(map[string]bool)
 				for _, item := range data {
@@ -142,9 +116,9 @@ func (app *bridge) modelHandler() http.HandlerFunc {
 					}
 				}
 				sort.Strings(aliases)
-				data = append([]model(nil), data...)
+				data = append([]agy.Model(nil), data...)
 				for _, alias := range aliases {
-					data = append(data, model{ID: alias, Object: "model", OwnedBy: "agybridge"})
+					data = append(data, agy.Model{ID: alias, Object: "model", OwnedBy: "agybridge"})
 				}
 			}
 			json.NewEncoder(writer).Encode(map[string]any{"object": "list", "data": data})

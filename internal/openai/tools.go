@@ -1,4 +1,4 @@
-package main
+package openai
 
 import (
 	"bytes"
@@ -11,13 +11,14 @@ import (
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"agybridge/internal/acp"
 )
 
-const toolInstructions = `本请求包含 OpenAI 工具定义。按系统和开发者消息的要求决定动作。不要在本地执行这些工具。
-只输出一个 JSON 对象：
-- 调用工具：{"tool_calls":[{"name":"工具名","arguments":{"参数":"值"}}]}
-- 无需工具且允许直接回答：{"content":"回复正文"}
-arguments 必须是符合对应 parameters JSON Schema 的对象。只能使用请求 tools 里声明的函数名和参数。若 tool_choice 是 required，须返回工具调用。保留用户要求的语言，不要加 Markdown 代码围栏。
+const toolInstructions = `Return one JSON object without Markdown fences. Choose one form:
+{"tool_calls":[{"name":"function_name","arguments":{}}]}
+{"content":"final answer"}
+Use only functions declared in tools, with argument objects matching their parameter schemas. Exclude built-in web operations from tool_calls. If tool_choice is required, return at least one call.
 `
 
 type toolDefinition struct {
@@ -106,30 +107,33 @@ func prepareTools(tools []toolDefinition, choice json.RawMessage) (toolPolicy, e
 	return policy, nil
 }
 
-func (policy toolPolicy) complete(ctx context.Context, id string, run func(string) (*result, error)) (*result, map[string]any, string, error) {
+func (policy toolPolicy) complete(ctx context.Context, id string, run func(string) (*acp.Result, error)) (*acp.Result, map[string]any, string, error) {
 	prompt := textInstructions
 	if len(policy.schemas) > 0 {
 		prompt = toolInstructions
 		if policy.forced != "" {
-			prompt += "必须调用且只能调用函数：" + policy.forced + "。\n"
+			prompt += "Call only this required function: " + policy.forced + ".\n"
 		}
 		if policy.single {
-			prompt += "本轮最多返回一个工具调用。\n"
+			prompt += "Return at most one tool call.\n"
 		}
 		if policy.output != nil && !policy.required {
-			prompt += "直接回答时 content 字符串必须是符合 response_format 的 JSON 对象序列化结果。\n"
+			prompt += "For a direct answer, encode a JSON object matching response_format as the content string.\n"
 		}
 	} else if policy.output != nil {
-		prompt += "只返回符合 response_format 的 JSON 对象，不使用代码围栏。\n"
+		prompt += "Return only a JSON object matching response_format, without Markdown fences.\n"
 	}
-	var previous *result
+	var previous *acp.Result
 	for {
 		answer, err := run(prompt)
 		if err != nil {
+			if errors.Is(err, acp.ErrOption) {
+				return nil, nil, "", err
+			}
 			log.Printf("AGY failed: %v", err)
 			return nil, nil, "", errors.New("AGY failed; check agy login and agy models")
 		}
-		message, reason, err := policy.message(*answer.Response, id)
+		message, reason, err := policy.message(answer.Response, id)
 		if previous != nil && previous.Usage != nil && answer.Usage != nil {
 			answer.Usage.Input += previous.Usage.Input
 			answer.Usage.Output += previous.Usage.Output
@@ -139,7 +143,7 @@ func (policy toolPolicy) complete(ctx context.Context, id string, run func(strin
 			return answer, message, reason, err
 		}
 		previous = answer
-		prompt += "上次输出未通过校验：" + err.Error() + "。请重新生成符合上述要求的 JSON。\n"
+		prompt += "Previous validation error: " + err.Error() + "\nRegenerate valid JSON following the instructions above.\n"
 	}
 }
 

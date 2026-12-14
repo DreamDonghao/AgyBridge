@@ -1,23 +1,20 @@
-package main
+package agy
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
-	"time"
 )
 
-type proxyConfig struct {
+type Proxy struct {
 	Mode string
 	URL  string
 }
 
-func (proxy proxyConfig) valid() bool {
+func (proxy Proxy) Valid() bool {
 	switch proxy.Mode {
 	case "", "direct":
 		return proxy.URL == ""
@@ -35,7 +32,7 @@ func (proxy proxyConfig) valid() bool {
 	}
 }
 
-func (proxy proxyConfig) command(ctx context.Context, args ...string) *exec.Cmd {
+func (proxy Proxy) Command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "agy", args...)
 	if proxy.Mode == "" {
 		return cmd
@@ -58,23 +55,4 @@ func (proxy proxyConfig) command(ctx context.Context, args ...string) *exec.Cmd 
 		cmd.Env = append(cmd.Env, "NO_PROXY="+local, "no_proxy="+local)
 	}
 	return cmd
-}
-
-func testProxy(writer http.ResponseWriter, req *http.Request) {
-	var proxy proxyConfig
-	if json.NewDecoder(req.Body).Decode(&proxy) != nil || !proxy.valid() {
-		fail(writer, 400, "请提供含协议和端口的代理地址，不要包含账号或密码")
-		return
-	}
-	ctx, cancel := context.WithTimeout(req.Context(), 30*time.Second)
-	defer cancel()
-	start := time.Now()
-	models, err := proxy.listModels(ctx)
-	if ctx.Err() != nil {
-		fail(writer, 504, "AGY 查询超时，请检查代理地址和网络")
-	} else if err != nil {
-		fail(writer, 502, "AGY 无法获取模型列表，请检查代理、网络和账号登录状态")
-	} else {
-		json.NewEncoder(writer).Encode(map[string]int64{"count": int64(len(models)), "ms": time.Since(start).Milliseconds()})
-	}
 }

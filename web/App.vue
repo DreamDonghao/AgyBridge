@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ChatTest from './ChatTest.vue'
+import { api } from './api'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import {
   LayoutDashboard,
@@ -16,7 +18,6 @@ import {
   Check,
   Plus,
   X,
-  Send,
   Layers,
   LockKeyhole,
   Menu,
@@ -60,8 +61,6 @@ const quota = ref<string[][]>([]),
   refreshed = ref('')
 const base = location.origin + '/v1',
   selected = ref(''),
-  question = ref(''),
-  answer = ref(''),
   search = ref('')
 const busy = ref(new Set<string>()),
   today = computed(() => days.value.at(-1))
@@ -75,17 +74,6 @@ const loginActive = computed(() => ['starting', 'waiting', 'verifying'].includes
 const number = (value: number) => value.toLocaleString()
 const date = (value: string | number) => new Date(value).toLocaleString('zh-CN', { hour12: false })
 let timer: number, sync: number, toast: number
-async function api(path: string, body?: unknown) {
-  const response = await fetch('/admin/api/' + path, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-AgyBridge': '1' },
-    body: JSON.stringify(body),
-  })
-  const data = await response.json()
-  if (response.status === 401 && path !== 'login') location.reload()
-  if (!response.ok) throw new Error(data.error?.message || '请求失败')
-  return data
-}
 async function task(name: string, action: () => Promise<void>) {
   if (busy.value.has(name)) return
   busy.value.add(name)
@@ -240,17 +228,6 @@ function save() {
       refreshed.value = ''
       void status()
     }
-  })
-}
-function test() {
-  task('test', async () => {
-    answer.value = ''
-    const result = await api('test', {
-      model: selected.value,
-      messages: [{ role: 'user', content: question.value }],
-    })
-    answer.value = result.choices[0].message.content
-    await update()
   })
 }
 function reset() {
@@ -480,27 +457,7 @@ onUnmounted(() => {
           </div>
           <button v-if="!state?.external" class="mt-6" @click="reset">重置密钥</button>
         </article>
-        <form v-if="page === 4" @submit.prevent="test">
-          <article>
-            <h2>发送非流式对话</h2>
-            <label>模型<input required v-model="selected" list="models" /></label>
-            <label
-              >用户消息<textarea
-                rows="4"
-                required
-                v-model="question"
-                placeholder="输入一条测试消息"
-              ></textarea>
-            </label>
-            <div class="row mt-4">
-              <p>会消耗真实模型额度</p>
-              <button class="primary" :disabled="busy.has('test')">
-                <Send />{{ busy.has('test') ? '等待回复…' : '发送请求' }}
-              </button>
-            </div>
-            <pre v-if="answer">{{ answer }}</pre>
-          </article>
-        </form>
+        <ChatTest v-show="page === 4" v-model="selected" :busy="busy.has('test')" :task="task" :update="update" />
         <article v-if="page === 5 || page === 0">
           <div class="row">
             <h2>{{ page === 0 ? '最近请求' : '最近 200 条记录' }}</h2>

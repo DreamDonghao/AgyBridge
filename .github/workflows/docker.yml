@@ -16,7 +16,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build embedded console
+        run: npm ci --prefix web && npm run build --prefix web
+      - name: Verify Go
+        run: |
+          test -z "$(gofmt -l cmd internal web/embed.go)"
+          go vet ./...
+          go test -race ./...
+
   image:
+    needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
