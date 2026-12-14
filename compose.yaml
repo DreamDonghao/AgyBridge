@@ -7,7 +7,7 @@ services:
       AGYBRIDGE_API_KEY: "${AGYBRIDGE_API_KEY:-}"
       AGYBRIDGE_DATA: /home/agy/.config/agybridge
     ports:
-      - "127.0.0.1:${AGYBRIDGE_PORT:-7779}:7779"
+      - "${AGYBRIDGE_BIND:-127.0.0.1}:${AGYBRIDGE_PORT:-7779}:7779"
     volumes:
       - agy-home:/home/agy
 

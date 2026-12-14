@@ -2,7 +2,11 @@
 
 [![Docker](https://github.com/DreamDonghao/AgyBridge/actions/workflows/docker.yml/badge.svg)](https://github.com/DreamDonghao/AgyBridge/actions/workflows/docker.yml)
 
-基于 Go 和 Vue 的非官方 Antigravity CLI 本地管理面板，提供非流式 OpenAI Chat Completions 兼容接口。
+AgyBridge 封装了 Google 官方的 Antigravity CLI（`agy`），让你可以用 OpenAI Chat Completions 格式的请求调用 AGY 中可用的模型。
+
+目前支持非流式对话、工具调用和结构化输出。你可以在 Web 管理面板中登录 AGY、查看模型额度、管理 API 密钥和配置代理。
+
+AgyBridge 是非官方项目。
 使用者需自行登录 AGY，遵守账号适用的使用条款和额度限制。镜像不包含登录数据或 API 密钥。
 
 ## 直接运行 Docker 镜像
@@ -44,7 +48,17 @@ docker compose logs agybridge
 
 客户端使用 `http://127.0.0.1:7779/v1`，关闭流式输出。
 可在项目的 `.env` 中设置 `AGYBRIDGE_PORT=18080` 修改宿主机端口。
-仅供可信本机使用；远程建议用 SSH 端口转发。管理 API 仅接受同源浏览器访问，`/v1` 拒绝非空 Origin。
+管理 API 仅接受同源浏览器访问，`/v1` 拒绝非空 Origin。
+
+### 外部访问
+
+Compose 默认仅绑定本机。要监听宿主机所有 IPv4 接口，在项目 `.env` 中添加
+`AGYBRIDGE_BIND=0.0.0.0`，再执行 `docker compose up -d`。直接运行镜像时将上面的
+`-p 127.0.0.1:7779:7779` 替换为 `-p 0.0.0.0:7779:7779`。
+
+该端口同时提供管理页面和 API，默认使用明文 HTTP。公网部署建议保留回环绑定，通过宿主机
+HTTPS 反向代理只发布 `/v1/`，管理页面通过 SSH 隧道访问。监听所有接口不等于公网可达，
+还取决于公网 IP、云安全组、防火墙和路由器端口转发。
 
 查看日志：`docker compose logs -f agybridge`。
 升级 [AGY CLI](https://antigravity.google/docs/getting-started/) 时执行
