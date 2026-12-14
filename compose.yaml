@@ -3,6 +3,8 @@ services:
     build: .
     init: true
     restart: unless-stopped
+    environment:
+      AGYBRIDGE_API_KEY: "${AGYBRIDGE_API_KEY:-}"
     ports:
       - "127.0.0.1:${AGYBRIDGE_PORT:-7779}:7779"
     volumes:

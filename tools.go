@@ -40,6 +40,8 @@ type toolPolicy struct {
 	schemas  map[string]*jsonschema.Schema
 	required bool
 	forced   string
+	single   bool
+	output   *jsonschema.Schema
 }
 
 var functionName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
@@ -111,6 +113,14 @@ func (policy toolPolicy) complete(ctx context.Context, id string, run func(strin
 		if policy.forced != "" {
 			prompt += "必须调用且只能调用函数：" + policy.forced + "。\n"
 		}
+		if policy.single {
+			prompt += "本轮最多返回一个工具调用。\n"
+		}
+		if policy.output != nil && !policy.required {
+			prompt += "直接回答时 content 字符串必须是符合 response_format 的 JSON 对象序列化结果。\n"
+		}
+	} else if policy.output != nil {
+		prompt += "只返回符合 response_format 的 JSON 对象，不使用代码围栏。\n"
 	}
 	var previous *result
 	for {
@@ -136,8 +146,7 @@ func (policy toolPolicy) complete(ctx context.Context, id string, run func(strin
 func (policy toolPolicy) message(raw, id string) (map[string]any, string, error) {
 	message := map[string]any{"role": "assistant"}
 	if len(policy.schemas) == 0 {
-		message["content"] = raw
-		return message, "stop", nil
+		return policy.content(raw)
 	}
 	var reply toolReply
 	raw = strings.TrimSpace(raw)
@@ -151,8 +160,10 @@ func (policy toolPolicy) message(raw, id string) (map[string]any, string, error)
 		if policy.required || reply.Content == nil {
 			return nil, "", errors.New("agy returned no required tool call")
 		}
-		message["content"] = *reply.Content
-		return message, "stop", nil
+		return policy.content(*reply.Content)
+	}
+	if policy.single && len(reply.ToolCalls) > 1 {
+		return nil, "", errors.New("parallel_tool_calls=false allows only one function call")
 	}
 	calls := make([]any, 0, len(reply.ToolCalls))
 	for index, call := range reply.ToolCalls {
